@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fishing Run</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23083d4f'/%3E%3Cpath d='M3 8l4-3v6zM7 5h5l2 3-2 3H7z' fill='%23ffd166'/%3E%3Ccircle cx='11' cy='7.2' r='.7' fill='%23083d4f'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --ink: #062b36;
+    --ink-soft: #0b4050;
+    --cream: #faf3df;
+    --gold: #ffd166;
+    --coral: #ff7a59;
+    --teal: #3cc6cf;
+    --deep: #06313f;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #072b38;
+    color: var(--cream);
+    font-family: "Trebuchet MS", "Avenir Next", Verdana, sans-serif;
+    user-select: none;
+  }
+  #stage { position: fixed; inset: 0; }
+  #view { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+  #hud {
+    position: absolute; inset: 0; pointer-events: none;
+    text-shadow: 0 2px 0 rgba(3, 25, 33, .55);
+  }
+  #vignette {
+    position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 52%, rgba(2, 25, 33, .42) 100%);
+  }
+  .topbar {
+    position: absolute; top: 22px; left: 26px; right: 26px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  }
+  .stat {
+    background: rgba(4, 39, 51, .68);
+    border: 2px solid rgba(250, 243, 223, .35);
+    border-radius: 9px;
+    padding: 8px 16px 10px;
+    box-shadow: 0 4px 0 rgba(2, 22, 29, .32);
+    min-width: 132px;
+  }
+  .stat .label {
+    display: block;
+    font-family: "Courier New", monospace;
+    font-size: 11px;
+    letter-spacing: .22em;
+    color: var(--teal);
+    margin-bottom: 2px;
+  }
+  .stat .value {
+    font-family: "Courier New", monospace;
+    font-size: 38px;
+    line-height: .95;
+    font-weight: 700;
+    letter-spacing: .02em;
+  }
+  .stat .value small { font-size: 18px; opacity: .68; font-weight: 400; }
+  #timeStat .value { color: var(--gold); }
+  #biteBanner {
+    align-self: center;
+    margin-top: 4px;
+    padding: 10px 22px 12px;
+    border-radius: 8px;
+    background: var(--coral);
+    border: 3px solid var(--cream);
+    color: #3a1208;
+    font-size: 30px;
+    font-weight: 800;
+    letter-spacing: .09em;
+    text-align: center;
+    box-shadow: 0 5px 0 rgba(65, 18, 7, .5);
+    opacity: 0; transform: translateY(-14px) scale(.9);
+    transition: opacity .12s, transform .12s;
+  }
+  #biteBanner.show { opacity: 1; transform: none; animation: pulse .38s ease-in-out infinite alternate; }
+  @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.045); } }
+  #crosshair {
+    position: absolute; left: 50%; top: 50%; width: 8px; height: 8px;
+    margin: -4px 0 0 -4px; border-radius: 50%;
+    background: rgba(250, 243, 223, .82);
+    box-shadow: 0 0 0 3px rgba(3, 33, 42, .35);
+    transition: opacity .2s;
+  }
+  #lastCatch {
+    position: absolute; left: 26px; bottom: 24px;
+    min-width: 210px;
+    background: rgba(4, 39, 51, .68);
+    border: 2px solid rgba(250, 243, 223, .3);
+    border-left: 6px solid var(--gold);
+    border-radius: 8px;
+    padding: 9px 14px 11px;
+  }
+  #lastCatch .label {
+    display: block; font-family: "Courier New", monospace; font-size: 10px;
+    letter-spacing: .22em; color: var(--teal); margin-bottom: 3px;
+  }
+  #lastFish { font-size: 19px; font-weight: 700; letter-spacing: .02em; }
+  #lastFish.golden { color: var(--gold); }
+  #bottomCenter {
+    position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 9px;
+    width: min(440px, 60vw);
+  }
+  #prompt {
+    font-family: "Courier New", monospace;
+    font-size: 14px; letter-spacing: .16em; font-weight: 700;
+    color: var(--cream);
+    background: rgba(4, 39, 51, .58);
+    border-radius: 5px; padding: 5px 12px;
+    opacity: .92;
+  }
+  #reelWrap {
+    width: 100%; height: 18px; border-radius: 9px;
+    background: rgba(4, 39, 51, .7);
+    border: 2px solid rgba(250, 243, 223, .45);
+    overflow: hidden; opacity: 0; transition: opacity .15s;
+  }
+  #reelWrap.show { opacity: 1; }
+  #reelFill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--coral), var(--gold));
+    border-radius: 7px;
+  }
+  #mute {
+    position: absolute; right: 26px; bottom: 26px;
+    font-family: "Courier New", monospace; font-size: 11px;
+    letter-spacing: .12em; opacity: .72;
+  }
+  #lookHint {
+    position: absolute; left: 50%; top: 58%; transform: translateX(-50%);
+    font-family: "Courier New", monospace; font-size: 11px; letter-spacing: .18em;
+    opacity: 0; transition: opacity .2s;
+  }
+  #lookHint.show { opacity: .7; }
+
+  .overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 42%, rgba(3, 38, 49, .18), rgba(2, 24, 32, .72));
+    pointer-events: auto;
+  }
+  .overlay.hidden { display: none; }
+  .panel {
+    width: min(760px, 88vw);
+    background: rgba(5, 42, 55, .9);
+    border: 3px solid rgba(250, 243, 223, .5);
+    border-radius: 16px;
+    box-shadow: 0 12px 0 rgba(1, 19, 26, .45), 0 0 80px rgba(30, 160, 175, .16);
+    padding: 34px 42px 36px;
+    text-align: center;
+    backdrop-filter: blur(3px);
+  }
+  .kicker {
+    font-family: "Courier New", monospace; font-size: 12px;
+    letter-spacing: .32em; color: var(--teal); margin-bottom: 4px;
+  }
+  #titleScreen h1 {
+    margin: 0;
+    font-size: clamp(52px, 9vw, 96px);
+    line-height: .94;
+    letter-spacing: .045em;
+    color: var(--cream);
+    text-shadow: 0 6px 0 #073845, 0 0 42px rgba(255, 209, 102, .22);
+  }
+  #titleScreen h1 span { color: var(--gold); }
+  .tagline {
+    margin: 14px 0 22px;
+    font-size: 18px; letter-spacing: .04em; color: #cbe9e9;
+  }
+  .rules {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+    margin: 0 auto 24px; max-width: 620px;
+  }
+  .rule {
+    border: 2px solid rgba(250, 243, 223, .18);
+    border-radius: 9px; padding: 11px 8px 12px;
+    background: rgba(250, 243, 223, .055);
+  }
+  .rule b {
+    display: block; color: var(--gold); font-family: "Courier New", monospace;
+    font-size: 13px; letter-spacing: .1em; margin-bottom: 5px;
+  }
+  .rule span { font-size: 13px; color: #c9e4e4; line-height: 1.3; }
+  .btn {
+    pointer-events: auto;
+    display: inline-block;
+    border: 3px solid var(--ink);
+    border-radius: 9px;
+    background: var(--gold);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: .1em;
+    padding: 12px 34px 14px;
+    cursor: pointer;
+    box-shadow: 0 6px 0 #8a5c11;
+    transition: transform .06s, box-shadow .06s;
+  }
+  .btn:hover { transform: translateY(-2px); box-shadow: 0 8px 0 #8a5c11; }
+  .btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #8a5c11; }
+  .fineprint {
+    margin-top: 18px; font-family: "Courier New", monospace;
+    font-size: 10px; letter-spacing: .15em; color: #8fc3c9;
+  }
+  #endScreen .panel { max-width: 620px; }
+  #endTitle {
+    margin: 2px 0 2px;
+    font-size: clamp(46px, 7vw, 76px);
+    line-height: 1;
+    letter-spacing: .05em;
+    text-shadow: 0 5px 0 #073845;
+  }
+  #endTitle.win { color: var(--gold); }
+  #endTitle.lose { color: var(--coral); }
+  #endSub { margin: 12px 0 22px; font-size: 17px; color: #cbe9e9; }
+  #endStats {
+    display: flex; justify-content: center; gap: 12px; margin-bottom: 26px; flex-wrap: wrap;
+  }
+  .endStat {
+    min-width: 140px; padding: 10px 14px;
+    border: 2px solid rgba(250, 243, 223, .22);
+    border-radius: 8px; background: rgba(250, 243, 223, .06);
+  }
+  .endStat b { display: block; font-size: 26px; color: var(--cream); font-family: "Courier New", monospace; }
+  .endStat span { font-size: 10px; letter-spacing: .18em; color: var(--teal); font-family: "Courier New", monospace; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view" aria-label="Fishing Run: a first-person voxel fishing game. Cast from a wooden pier into a sea full of fish, then hold to reel in ten catches before five minutes run out."></canvas>
+  <div id="vignette"></div>
+  <div id="hud">
+    <div class="topbar">
+      <div class="stat" id="fishStat">
+        <span class="label">FISH</span>
+        <span class="value"><span id="fishCount">0</span><small>/10</small></span>
+      </div>
+      <div id="biteBanner">BITE! HOLD TO REEL</div>
+      <div class="stat" id="timeStat">
+        <span class="label">TIME</span>
+        <span class="value" id="timeLeft">5:00</span>
+      </div>
+    </div>
+    <div id="crosshair"></div>
+    <div id="lastCatch">
+      <span class="label">LAST CATCH</span>
+      <span id="lastFish">—</span>
+    </div>
+    <div id="bottomCenter">
+      <div id="reelWrap"><div id="reelFill"></div></div>
+      <div id="prompt">CLICK TO CAST</div>
+    </div>
+    <div id="mute">M · SOUND ON</div>
+    <div id="lookHint">CLICK TO LOOK AROUND</div>
+  </div>
+</div>
+
+<div id="titleScreen" class="overlay">
+  <div class="panel">
+    <div class="kicker">A VOXEL FISHING RUN</div>
+    <h1>FISHING <span>RUN</span></h1>
+    <p class="tagline">Ten fish. Five minutes. One golden legend under the pier.</p>
+    <div class="rules">
+      <div class="rule"><b>CLICK</b><span>Cast the line into the sea</span></div>
+      <div class="rule"><b>WAIT</b><span>Watch the bobber for a bite</span></div>
+      <div class="rule"><b>HOLD</b><span>Reel in fast before it escapes</span></div>
+    </div>
+    <button class="btn" id="startBtn">START FISHING</button>
+    <div class="fineprint">WASD-FREE · LOOK WITH THE MOUSE · R RESTARTS · M MUTES</div>
+  </div>
+</div>
+
+<div id="endScreen" class="overlay hidden">
+  <div class="panel">
+    <div class="kicker" id="endKicker">THE RUN IS OVER</div>
+    <h1 id="endTitle">YOU WIN!</h1>
+    <p id="endSub">The bucket is full and the tide is still high.</p>
+    <div id="endStats">
+      <div class="endStat"><b id="endFish">10 / 10</b><span>FISH CAUGHT</span></div>
+      <div class="endStat"><b id="endTime">1:27</b><span>TIME LEFT</span></div>
+      <div class="endStat"><b id="endBest">GOLDEN</b><span>BEST CATCH</span></div>
+    </div>
+    <button class="btn" id="againBtn">FISH AGAIN</button>
+    <div class="fineprint">R ALSO RESTARTS</div>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
