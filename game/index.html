@@ -102,6 +102,32 @@
   }
   #lastFish { font-size: 19px; font-weight: 700; letter-spacing: .02em; }
   #lastFish.golden { color: var(--gold); }
+  #catchToast {
+    position: absolute; left: 50%; top: 33%;
+    transform: translate(-50%, -10px) scale(.88);
+    display: flex; flex-direction: column; align-items: center;
+    padding: 9px 28px 12px;
+    background: rgba(4, 39, 51, .84);
+    border: 2px solid var(--gold);
+    border-radius: 10px;
+    box-shadow: 0 5px 0 rgba(2, 22, 29, .42);
+    opacity: 0;
+    transition: opacity .16s, transform .16s;
+  }
+  #catchToast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  #catchToast .rank {
+    font-family: "Courier New", monospace; font-size: 11px;
+    letter-spacing: .28em; color: var(--teal); margin-bottom: 2px;
+  }
+  #catchToast .name { font-size: 25px; font-weight: 800; letter-spacing: .03em; }
+  #catchToast.rare { border-color: var(--teal); }
+  #catchToast.rare .rank { color: var(--teal); }
+  #catchToast.golden {
+    border-color: var(--gold);
+    box-shadow: 0 0 38px rgba(255, 209, 102, .38), 0 5px 0 rgba(2, 22, 29, .42);
+  }
+  #catchToast.golden .rank { color: var(--gold); }
+  #catchToast.golden .name { color: var(--gold); }
   #bottomCenter {
     position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%);
     display: flex; flex-direction: column; align-items: center; gap: 9px;
@@ -122,6 +148,10 @@
     overflow: hidden; opacity: 0; transition: opacity .15s;
   }
   #reelWrap.show { opacity: 1; }
+  #reelWrap.almost {
+    border-color: var(--gold);
+    box-shadow: 0 0 16px rgba(255, 209, 102, .55);
+  }
   #reelFill {
     height: 100%; width: 0%;
     background: linear-gradient(90deg, var(--coral), var(--gold));
@@ -251,6 +281,10 @@
     <div id="lastCatch">
       <span class="label">LAST CATCH</span>
       <span id="lastFish">—</span>
+    </div>
+    <div id="catchToast" role="status" aria-live="polite">
+      <span class="rank" id="catchRank">COMMON CATCH</span>
+      <span class="name" id="catchName">Silver Minnow</span>
     </div>
     <div id="bottomCenter">
       <div id="reelWrap"><div id="reelFill"></div></div>

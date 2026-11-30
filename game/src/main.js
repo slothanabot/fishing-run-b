@@ -693,6 +693,9 @@ const el = {
   fish: document.getElementById('fishCount'),
   time: document.getElementById('timeLeft'),
   last: document.getElementById('lastFish'),
+  catchToast: document.getElementById('catchToast'),
+  catchRank: document.getElementById('catchRank'),
+  catchName: document.getElementById('catchName'),
   banner: document.getElementById('biteBanner'),
   prompt: document.getElementById('prompt'),
   reelWrap: document.getElementById('reelWrap'),
@@ -720,6 +723,25 @@ function setLast(name, type) {
   el.last.classList.toggle('golden', type === 'legendary');
 }
 
+// A short, readable card in the middle of the view for the moment a fish is
+// landed, so a catch is not just a counter tick in the corner.
+let catchToastTimer = 0;
+function showCatchToast(type, name) {
+  el.catchRank.textContent = type === 'legendary' ? 'LEGENDARY CATCH' : `${FISH[type].label} CATCH`;
+  el.catchName.textContent = name;
+  el.catchToast.classList.remove('rare', 'golden');
+  if (type === 'rare') el.catchToast.classList.add('rare');
+  if (type === 'legendary') el.catchToast.classList.add('golden');
+  el.catchToast.classList.add('show');
+  clearTimeout(catchToastTimer);
+  catchToastTimer = setTimeout(() => el.catchToast.classList.remove('show'), 1900);
+}
+
+function hideCatchToast() {
+  clearTimeout(catchToastTimer);
+  el.catchToast.classList.remove('show');
+}
+
 function updateHud() {
   el.fish.textContent = String(state.fish);
   el.time.textContent = fmtTime(state.time);
@@ -729,6 +751,7 @@ function updateHud() {
   el.banner.classList.toggle('show', biting);
   if (biting) el.banner.textContent = 'BITE! CLICK + HOLD';
   el.reelWrap.classList.toggle('show', state.phase === 'reeling');
+  el.reelWrap.classList.toggle('almost', state.phase === 'reeling' && state.reel > 0.72);
   el.reelFill.style.width = `${Math.round(state.reel * 100)}%`;
 
   let prompt = 'CLICK TO CAST';
@@ -736,7 +759,9 @@ function updateHud() {
   else if (state.phase === 'casting') prompt = 'CASTING...';
   else if (state.phase === 'waiting') prompt = 'WATCH THE BOBBER';
   else if (state.phase === 'bite') prompt = 'CLICK + HOLD TO REEL';
-  else if (state.phase === 'reeling') prompt = state.holding ? 'HOLD ON!' : 'HOLD TO REEL';
+  else if (state.phase === 'reeling') {
+    prompt = state.holding ? (state.reel > 0.72 ? 'ALMOST IN!' : 'HOLD ON!') : 'HOLD TO REEL';
+  }
   else if (state.phase === 'caught') prompt = state.message || 'CAUGHT!';
   else if (state.phase === 'escaped') prompt = 'IT GOT AWAY...';
   el.prompt.textContent = prompt;
@@ -768,6 +793,7 @@ function resetRun() {
   state.goldenCaught = false;
   golden.visible = true;
   goldGlow.visible = true;
+  hideCatchToast();
   resetGear();
   state.mode = 'play';
   el.end.classList.add('hidden');
@@ -775,11 +801,22 @@ function resetRun() {
   updateHud();
 }
 
+// Pointer lock is a convenience, not a requirement: a denied request should
+// never break play or leave an unhandled rejection in the console.
+function lockPointer() {
+  if (state.shot || !canvas.requestPointerLock) return;
+  try {
+    const request = canvas.requestPointerLock();
+    if (request && typeof request.catch === 'function') request.catch(() => {});
+  } catch {
+    // The mouse still looks around without pointer lock.
+  }
+}
+
 function startRun() {
   audio.init();
   resetRun();
-  if (state.shot) return;
-  if (canvas.requestPointerLock) canvas.requestPointerLock();
+  lockPointer();
 }
 
 function finishRun(won) {
@@ -790,6 +827,7 @@ function finishRun(won) {
   bobber.visible = false;
   line.visible = false;
   bang.visible = false;
+  hideCatchToast();
   el.banner.classList.remove('show');
   el.reelWrap.classList.remove('show');
   el.crosshair.style.opacity = '0';
@@ -828,6 +866,7 @@ function cast() {
   if (state.mode !== 'play' || state.phase !== 'idle') return;
   audio.init();
   audio.cast();
+  hideCatchToast();
   const forward = new THREE.Vector3(Math.sin(yaw), 0, -Math.cos(yaw));
   const target = camera.position.clone().addScaledVector(forward, rand(10.5, 15.5));
   target.x = clamp(target.x, -26, 26);
@@ -896,6 +935,7 @@ function catchFish() {
   bang.visible = false;
   spawnSplash(state.bobberAt, 1.35);
   spawnRing(state.bobberAt);
+  showCatchToast(state.biteType, state.biteName);
   audio.caught();
   if (state.biteType === 'legendary') {
     state.goldenCaught = true;
@@ -927,7 +967,7 @@ function escapeFish() {
 canvas.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || state.mode !== 'play' || state.shot) return;
   audio.init();
-  if (!document.pointerLockElement && canvas.requestPointerLock) canvas.requestPointerLock();
+  if (!document.pointerLockElement) lockPointer();
   if (state.phase === 'idle') cast();
   else if (state.phase === 'bite') beginReel();
   else if (state.phase === 'reeling') state.holding = true;
