@@ -1,39 +1,43 @@
 // FISHING RUN — a small first-person voxel fishing game.
-// One pier, one wide sea, 170 fish under the water, ten catches and five
-// minutes. Everything here is generated in code: sea, pier, clouds, fish,
-// sky, sounds. Vendored three.js is the only library.
+// One pier, one wide sea, a sea full of fish, ten catches and five minutes.
+// Everything is generated in code: sky, sea, pier, clouds, fish and sounds.
+// The vendored three.js build beside this file is the only library.
 import * as THREE from '../vendor/three.min.js';
 
 const GOAL = 10;
 const RUN_TIME = 300;
 const PI = Math.PI;
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 
+// ---------------------------------------------------------------------------
+// The catch table: common fish are forgiving, rare fish bite fast, and one
+// golden koi is the legendary catch of the run.
+// ---------------------------------------------------------------------------
 const FISH = {
   common: {
-    label: 'COMMON', color: '#ffd8a3', size: 0.85, speed: 1.15,
-    biteMin: 2.0, biteMax: 4.4, window: 2.3, reelTime: 1.05,
+    label: 'COMMON', size: 0.9, speed: 1.1,
+    biteMin: 2.0, biteMax: 4.4, window: 2.4, reelTime: 1.0,
     names: ['Silver Minnow', 'Copper Perch', 'Blue Darter', 'Sunny Sardine'],
   },
   rare: {
-    label: 'RARE', color: '#ff9c7a', size: 1.35, speed: 1.55,
-    biteMin: 1.4, biteMax: 3.0, window: 1.3, reelTime: 1.5,
+    label: 'RARE', size: 1.4, speed: 1.6,
+    biteMin: 1.3, biteMax: 3.0, window: 1.25, reelTime: 1.5,
     names: ['Ember Grouper', 'Moon Ray', 'Storm Bass', 'Coral Snapper'],
   },
   legendary: {
-    label: 'LEGENDARY', color: '#ffd166', size: 2.05, speed: 2.1,
+    label: 'LEGENDARY', size: 2.1, speed: 2.1,
     biteMin: 2.8, biteMax: 5.0, window: 0.95, reelTime: 1.9,
     names: ['Golden Tide Koi'],
   },
 };
 
 const state = {
-  mode: 'title',        // title | play | won | lost
-  shot: null,
-  phase: 'idle',        // idle | casting | waiting | bite | reeling | caught | escaped
+  mode: 'title',       // title | play | won | lost
+  shot: null,          // set when a screenshot staging pass is running
+  phase: 'idle',       // idle | casting | waiting | bite | reeling | caught | escaped
   fish: 0,
   time: RUN_TIME,
   last: '—',
@@ -54,11 +58,10 @@ const state = {
   message: '',
   muted: false,
   reelTick: 0,
-  bobberDip: 0,
 };
 
 // ---------------------------------------------------------------------------
-// Sound: tiny synthesized cues, no audio files.
+// Sound: small synthesized cues, no audio files.
 // ---------------------------------------------------------------------------
 const audio = {
   ctx: null,
@@ -70,9 +73,11 @@ const audio = {
     try {
       this.ctx = new Ctx();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.32;
+      this.master.gain.value = 0.3;
       this.master.connect(this.ctx.destination);
-    } catch { this.ctx = null; }
+    } catch {
+      this.ctx = null;
+    }
   },
   tone(freq, dur, type = 'sine', gain = 0.2, slide = 0, delay = 0) {
     if (!this.ctx || state.muted) return;
@@ -86,7 +91,8 @@ const audio = {
     g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     osc.connect(g).connect(this.master);
-    osc.start(t0); osc.stop(t0 + dur + 0.02);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
   },
   noise(dur, gain = 0.2, cutoff = 1300, delay = 0) {
     if (!this.ctx || state.muted) return;
@@ -105,19 +111,19 @@ const audio = {
     src.connect(filter).connect(g).connect(this.master);
     src.start(t0);
   },
-  cast() { this.noise(0.28, 0.18, 2400); },
-  splash() { this.noise(0.22, 0.3, 900); this.tone(160, 0.12, 'sine', 0.12, 70); },
+  cast() { this.noise(0.26, 0.16, 2400); },
+  splash() { this.noise(0.2, 0.28, 900); this.tone(150, 0.12, 'sine', 0.1, 70); },
   bite() {
     this.splash();
     this.tone(760, 0.11, 'triangle', 0.2);
     this.tone(1120, 0.16, 'triangle', 0.18, 0, 0.1);
   },
-  tick() { this.tone(240, 0.035, 'square', 0.055); },
-  catch() {
+  tick() { this.tone(240, 0.035, 'square', 0.05); },
+  caught() {
     [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.18, 'triangle', 0.2, 0, i * 0.085));
     this.splash();
   },
-  escape() { this.tone(330, 0.25, 'sine', 0.14, 130); },
+  escaped() { this.tone(330, 0.25, 'sine', 0.14, 130); },
   win() {
     [523, 659, 784, 1046, 1318].forEach((f, i) => this.tone(f, 0.3, 'triangle', 0.2, 0, i * 0.13));
     this.splash();
@@ -128,7 +134,7 @@ const audio = {
 };
 
 // ---------------------------------------------------------------------------
-// Renderer, scene, camera.
+// Renderer, scene, camera, light.
 // ---------------------------------------------------------------------------
 const canvas = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -146,7 +152,6 @@ scene.add(camera);
 let yaw = 0;
 let pitch = -0.16;
 
-// Lighting: late-afternoon sun over a warm sea.
 const hemi = new THREE.HemisphereLight(0xc9efff, 0x1c5560, 1.0);
 scene.add(hemi);
 const sunLight = new THREE.DirectionalLight(0xfff1cf, 1.7);
@@ -182,8 +187,7 @@ const sky = new THREE.Mesh(
         vec3 col = mix(low, mid, smoothstep(-0.08, 0.16, h));
         col = mix(col, top, smoothstep(0.10, 0.72, h));
         vec3 sunDir = normalize(vec3(0.44, 0.44, -0.78));
-        float glow = pow(max(dot(vDir, sunDir), 0.0), 46.0);
-        col += vec3(1.0, 0.82, 0.5) * glow * 0.55;
+        col += vec3(1.0, 0.82, 0.5) * pow(max(dot(vDir, sunDir), 0.0), 46.0) * 0.55;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -200,27 +204,27 @@ sunDisc.position.set(120, 120, -210);
 sunDisc.lookAt(0, 0, 0);
 scene.add(sunDisc);
 
-const clouds = [];
 const cloudMat = new THREE.MeshStandardMaterial({ color: 0xf7fbff, roughness: 1, flatShading: true });
-const cloudShadowMat = new THREE.MeshStandardMaterial({ color: 0xbfd9e4, roughness: 1, flatShading: true });
-for (let c = 0; c < 9; c += 1) {
+const cloudShadeMat = new THREE.MeshStandardMaterial({ color: 0xbfd9e4, roughness: 1, flatShading: true });
+const clouds = [];
+for (let c = 0; c < 10; c += 1) {
   const cloud = new THREE.Group();
   const blocks = 4 + Math.floor(Math.random() * 5);
   for (let i = 0; i < blocks; i += 1) {
     const w = rand(3, 8);
     const h = rand(1.4, 2.8);
     const d = rand(2.5, 6);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), i % 3 === 0 ? cloudShadowMat : cloudMat);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), i % 3 === 0 ? cloudShadeMat : cloudMat);
     box.position.set(rand(-8, 8), rand(-0.5, 0.8), rand(-4, 4));
     cloud.add(box);
   }
-  cloud.position.set(rand(-110, 110), rand(30, 48), rand(-120, -30));
-  cloud.userData.speed = rand(0.35, 0.85);
+  cloud.position.set(rand(-115, 115), rand(30, 48), rand(-120, -25));
+  cloud.userData.speed = rand(0.3, 0.8);
   clouds.push(cloud);
   scene.add(cloud);
 }
 
-// Distant blocky islands stop the horizon feeling empty.
+// Distant blocky islands give the horizon some shape.
 function buildIsland(x, z, scale) {
   const g = new THREE.Group();
   const rock = new THREE.MeshStandardMaterial({ color: 0x53706d, roughness: 1, flatShading: true });
@@ -229,14 +233,14 @@ function buildIsland(x, z, scale) {
     const w = scale * rand(2.4, 5.4);
     const h = scale * rand(1.2, 3.2);
     const d = scale * rand(2.4, 5.2);
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), rock);
-    m.position.set(rand(-scale * 3, scale * 3), h * 0.5 - scale, rand(-scale * 2, scale * 2));
-    g.add(m);
+    const block = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), rock);
+    block.position.set(rand(-scale * 3, scale * 3), h * 0.5 - scale, rand(-scale * 2, scale * 2));
+    g.add(block);
     if (i < 4) {
-      const t = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.35, d * 0.86), grass);
-      t.position.copy(m.position);
-      t.position.y = m.position.y + h * 0.5 + 0.16;
-      g.add(t);
+      const top = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.35, d * 0.86), grass);
+      top.position.copy(block.position);
+      top.position.y = block.position.y + h * 0.5 + 0.16;
+      g.add(top);
     }
   }
   g.position.set(x, 0, z);
@@ -247,7 +251,8 @@ buildIsland(82, -112, 3.1);
 buildIsland(-18, -138, 2.0);
 
 // ---------------------------------------------------------------------------
-// The sea: a single low-poly plane with animated shader waves.
+// The sea: one big low-poly plane with animated shader waves, translucent so
+// the fish under it read clearly from the pier.
 // ---------------------------------------------------------------------------
 const seaUniforms = {
   uTime: { value: 0 },
@@ -298,7 +303,7 @@ sea.rotation.x = -PI / 2;
 sea.renderOrder = 4;
 scene.add(sea);
 
-// Sea floor, rocks, kelp — seen through the water.
+// Sea floor, rocks and kelp, seen through the water.
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(440, 440),
   new THREE.MeshStandardMaterial({ color: 0x5d604c, roughness: 1 }),
@@ -322,16 +327,16 @@ for (let i = 0; i < 18; i += 1) {
   const stems = 2 + Math.floor(Math.random() * 3);
   for (let j = 0; j < stems; j += 1) {
     const h = rand(1.2, 3.4);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.18, h, 0.18), kelpMat);
-    box.position.set(rand(-0.5, 0.5), h * 0.5, rand(-0.5, 0.5));
-    kelp.add(box);
+    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.18, h, 0.18), kelpMat);
+    stem.position.set(rand(-0.5, 0.5), h * 0.5, rand(-0.5, 0.5));
+    kelp.add(stem);
   }
   kelp.position.set(rand(-42, 42), -7.2, rand(-62, 8));
   scene.add(kelp);
 }
 
 // ---------------------------------------------------------------------------
-// The pier.
+// The pier: planks, posts, rope rails and two lanterns at the end.
 // ---------------------------------------------------------------------------
 const pier = new THREE.Group();
 scene.add(pier);
@@ -356,13 +361,11 @@ function barBetween(a, b, radius, material) {
   return mesh;
 }
 
-const railPosts = [];
 for (let z = -1.8; z <= 17; z += 2.6) {
   for (const side of [-1, 1]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.17, 1.15, 0.17), darkWood);
     post.position.set(side * 2.27, 2.0, z);
     pier.add(post);
-    railPosts.push(post);
     const support = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.1, 0.32), darkWood);
     support.position.set(side * 2.3, 0.1, z);
     pier.add(support);
@@ -376,7 +379,6 @@ for (let z = -1.8; z <= 17; z += 2.6) {
   }
 }
 
-// Lanterns at the end of the pier.
 for (const side of [-1, 1]) {
   const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.0, 0.2), darkWood);
   post.position.set(side * 2.27, 2.4, -1.8);
@@ -392,14 +394,20 @@ const lampLight = new THREE.PointLight(0xffb24d, 12, 13, 2);
 lampLight.position.set(0, 3.3, -1.8);
 pier.add(lampLight);
 
-// Fishing clutter: crate, bucket, cooler.
+// Fishing clutter on the boards.
 const crate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.75, 0.9), woodMats[1]);
 crate.position.set(1.55, 1.93, 12.0);
 pier.add(crate);
-const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 0.42, 9), new THREE.MeshStandardMaterial({ color: 0x8c9ba0, roughness: 0.7 }));
+const bucket = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.28, 0.22, 0.42, 9),
+  new THREE.MeshStandardMaterial({ color: 0x8c9ba0, roughness: 0.7 }),
+);
 bucket.position.set(-1.5, 1.76, 11.6);
 pier.add(bucket);
-const cooler = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.55, 0.6), new THREE.MeshStandardMaterial({ color: 0x2d8f9b, roughness: 0.7 }));
+const cooler = new THREE.Mesh(
+  new THREE.BoxGeometry(0.95, 0.55, 0.6),
+  new THREE.MeshStandardMaterial({ color: 0x2d8f9b, roughness: 0.7 }),
+);
 cooler.position.set(-1.45, 1.82, 13.1);
 pier.add(cooler);
 
@@ -425,7 +433,7 @@ for (const [px, pz] of [[-4.6, 21.2], [4.2, 22.8]]) {
   }
 }
 
-// Little foam blocks that bob around the pilings.
+// Foam blocks bobbing around the pilings.
 const foamMat = new THREE.MeshStandardMaterial({ color: 0xeafcff, roughness: 0.6, transparent: true, opacity: 0.8 });
 const foams = [];
 for (let i = 0; i < 16; i += 1) {
@@ -437,7 +445,7 @@ for (let i = 0; i < 16; i += 1) {
   scene.add(f);
 }
 
-// A few gulls, just triangles in the sky.
+// A few gulls overhead.
 const gullMat = new THREE.MeshBasicMaterial({ color: 0xf5f2e8, side: THREE.DoubleSide, fog: false });
 const gulls = [];
 for (let i = 0; i < 7; i += 1) {
@@ -449,7 +457,6 @@ for (let i = 0; i < 7; i += 1) {
   wing2.rotation.z = -PI / 2;
   gull.add(wing2);
   gull.position.set(rand(-60, 60), rand(14, 24), rand(-80, -20));
-  gull.userData.radius = rand(0.3, 0.9);
   gull.userData.origin = gull.position.clone();
   gull.userData.phase = rand(0, PI * 2);
   gulls.push(gull);
@@ -457,17 +464,19 @@ for (let i = 0; i < 7; i += 1) {
 }
 
 // ---------------------------------------------------------------------------
-// Fish: a big instanced school plus one golden legendary fish.
+// Fish: a big instanced school under the surface, plus one golden koi.
 // ---------------------------------------------------------------------------
-const FISH_COUNT = 170;
+const FISH_COUNT = 180;
 const fishBodyGeo = new THREE.BoxGeometry(1.05, 0.32, 0.24);
 const fishTailGeo = new THREE.BoxGeometry(0.44, 0.3, 0.06);
 const fishFinGeo = new THREE.BoxGeometry(0.34, 0.28, 0.06);
+const fishEyeGeo = new THREE.BoxGeometry(0.1, 0.1, 0.05);
 const fishMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 const fishBodies = new THREE.InstancedMesh(fishBodyGeo, fishMat, FISH_COUNT);
 const fishTails = new THREE.InstancedMesh(fishTailGeo, fishMat, FISH_COUNT);
 const fishFins = new THREE.InstancedMesh(fishFinGeo, fishMat, FISH_COUNT);
-for (const mesh of [fishBodies, fishTails, fishFins]) {
+const fishEyes = new THREE.InstancedMesh(fishEyeGeo, new THREE.MeshBasicMaterial({ color: 0x14313a }), FISH_COUNT);
+for (const mesh of [fishBodies, fishTails, fishFins, fishEyes]) {
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false;
   scene.add(mesh);
@@ -477,42 +486,42 @@ const FISH_COLORS = [0xff9f2e, 0xff5c3d, 0xffd447, 0xff7d9c, 0x62e0c8, 0xffe9a8,
 const fishes = [];
 const heroSchool = [];
 for (let i = 0; i < FISH_COUNT; i += 1) {
-  const near = i < 96;
-  const x = near ? rand(-18, 18) : rand(-48, 48);
-  const z = near ? rand(-32, 8) : rand(-58, 14);
-  const baseY = near ? rand(-4.4, -0.8) : rand(-6.0, -1.1);
+  const near = i < 110;
+  const x = near ? rand(-20, 20) : rand(-48, 48);
+  const z = near ? rand(-34, 8) : rand(-58, 14);
+  const baseY = near ? rand(-3.8, -0.65) : rand(-6.0, -1.1);
   const f = {
     x, z, baseY,
     angle: rand(0, PI * 2),
     speed: rand(0.45, 1.55),
-    size: rand(0.95, 2.15),
+    size: rand(0.95, 2.05),
     phase: rand(0, PI * 2),
     color: new THREE.Color(FISH_COLORS[i % FISH_COLORS.length]),
   };
   fishes.push(f);
-  if (near && i < 34) heroSchool.push(f);
+  if (near && i < 42) heroSchool.push(f);
   fishBodies.setColorAt(i, f.color);
   fishTails.setColorAt(i, f.color);
   fishFins.setColorAt(i, f.color);
 }
 for (const mesh of [fishBodies, fishTails, fishFins]) mesh.instanceColor.needsUpdate = true;
 
-// Golden legendary fish: larger, emissive, circling just off the pier.
+// The legendary golden koi: bigger, glowing, circling just off the pier.
 const golden = new THREE.Group();
-const goldenBodyMat = new THREE.MeshStandardMaterial({
+const goldenMat = new THREE.MeshStandardMaterial({
   color: 0xffc93c, emissive: 0xff9d00, emissiveIntensity: 0.38, roughness: 0.3, metalness: 0.45, flatShading: true,
 });
-const goldenBody = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.78, 0.5), goldenBodyMat);
+const goldenBody = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.78, 0.5), goldenMat);
 golden.add(goldenBody);
-const goldenTail = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.12), goldenBodyMat);
+const goldenTail = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.12), goldenMat);
 goldenTail.position.x = -1.45;
 golden.add(goldenTail);
-const goldenFin = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.08), goldenBodyMat);
+const goldenFin = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.08), goldenMat);
 goldenFin.position.set(0.1, 0.42, 0);
 golden.add(goldenFin);
-const goldEye = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.06), new THREE.MeshBasicMaterial({ color: 0x17313a }));
-goldEye.position.set(0.72, 0.1, 0.2);
-golden.add(goldEye);
+const goldenEye = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.06), new THREE.MeshBasicMaterial({ color: 0x17313a }));
+goldenEye.position.set(0.72, 0.1, 0.2);
+golden.add(goldenEye);
 const sparkles = [];
 for (let i = 0; i < 7; i += 1) {
   const s = new THREE.Mesh(
@@ -528,7 +537,8 @@ let goldenAngle = 4.3;
 
 function makeGlowTexture() {
   const c = document.createElement('canvas');
-  c.width = 64; c.height = 64;
+  c.width = 64;
+  c.height = 64;
   const ctx = c.getContext('2d');
   const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
   grad.addColorStop(0, 'rgba(255, 230, 150, .95)');
@@ -546,7 +556,7 @@ goldGlow.position.copy(golden.position);
 scene.add(goldGlow);
 
 // ---------------------------------------------------------------------------
-// Fishing rod, line, bobber, bite marker, splash effects.
+// Rod, line, bobber, bite marker, splash and rings.
 // ---------------------------------------------------------------------------
 const rod = new THREE.Group();
 camera.add(rod);
@@ -568,8 +578,8 @@ reel.rotation.z = PI / 2;
 reel.position.set(-0.1, -0.05, -0.5);
 rod.add(reel);
 
-const lineGeo = new THREE.BufferGeometry();
 const LINE_POINTS = 24;
+const lineGeo = new THREE.BufferGeometry();
 lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LINE_POINTS * 3), 3));
 const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xf8f3e3, transparent: true, opacity: 0.82 }));
 line.frustumCulled = false;
@@ -577,9 +587,15 @@ line.visible = false;
 scene.add(line);
 
 const bobber = new THREE.Group();
-const bobberTop = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshStandardMaterial({ color: 0xff4d3d, roughness: 0.4 }));
+const bobberTop = new THREE.Mesh(
+  new THREE.SphereGeometry(0.16, 10, 8),
+  new THREE.MeshStandardMaterial({ color: 0xff4d3d, roughness: 0.4 }),
+);
 bobberTop.position.y = 0.05;
-const bobberBottom = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshStandardMaterial({ color: 0xf7f1e0, roughness: 0.5 }));
+const bobberBottom = new THREE.Mesh(
+  new THREE.SphereGeometry(0.16, 10, 8),
+  new THREE.MeshStandardMaterial({ color: 0xf7f1e0, roughness: 0.5 }),
+);
 bobberBottom.position.y = -0.09;
 const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 5), new THREE.MeshStandardMaterial({ color: 0x17313a }));
 antenna.position.y = 0.27;
@@ -590,7 +606,8 @@ scene.add(bobber);
 
 function makeBangTexture() {
   const c = document.createElement('canvas');
-  c.width = 128; c.height = 128;
+  c.width = 128;
+  c.height = 128;
   const ctx = c.getContext('2d');
   ctx.translate(64, 64);
   ctx.font = '900 104px "Trebuchet MS", sans-serif';
@@ -633,7 +650,7 @@ function spawnRing(pos, slow = false) {
   ring.userData.slow = slow;
 }
 
-const SPLASH_MAX = 80;
+const SPLASH_MAX = 90;
 const splashGeo = new THREE.BufferGeometry();
 const splashPos = new Float32Array(SPLASH_MAX * 3);
 splashPos.fill(-1000);
@@ -668,7 +685,7 @@ function rodTipWorld(out = new THREE.Vector3()) {
 }
 
 // ---------------------------------------------------------------------------
-// HUD references and formatting.
+// HUD.
 // ---------------------------------------------------------------------------
 const el = {
   title: document.getElementById('titleScreen'),
@@ -707,11 +724,13 @@ function updateHud() {
   el.fish.textContent = String(state.fish);
   el.time.textContent = fmtTime(state.time);
   setLast(state.last, state.lastType);
+
   const biting = state.phase === 'bite';
   el.banner.classList.toggle('show', biting);
   if (biting) el.banner.textContent = 'BITE! CLICK + HOLD';
   el.reelWrap.classList.toggle('show', state.phase === 'reeling');
   el.reelFill.style.width = `${Math.round(state.reel * 100)}%`;
+
   let prompt = 'CLICK TO CAST';
   if (state.mode === 'won' || state.mode === 'lost') prompt = '';
   else if (state.phase === 'casting') prompt = 'CASTING...';
@@ -721,8 +740,10 @@ function updateHud() {
   else if (state.phase === 'caught') prompt = state.message || 'CAUGHT!';
   else if (state.phase === 'escaped') prompt = 'IT GOT AWAY...';
   el.prompt.textContent = prompt;
-  el.crosshair.style.opacity = state.mode === 'play' && !state.shot ? '1' : '0';
-  el.lookHint.classList.toggle('show', state.mode === 'play' && !state.shot && !document.pointerLockElement);
+
+  const showAim = state.mode === 'play' && !state.shot;
+  el.crosshair.style.opacity = showAim ? '1' : '0';
+  el.lookHint.classList.toggle('show', showAim && !document.pointerLockElement);
 }
 
 function resetGear() {
@@ -730,7 +751,6 @@ function resetGear() {
   state.reel = 0;
   state.biteTime = 0;
   state.holding = false;
-  state.bobberDip = 0;
   bobber.visible = false;
   line.visible = false;
   bang.visible = false;
@@ -773,6 +793,7 @@ function finishRun(won) {
   el.banner.classList.remove('show');
   el.reelWrap.classList.remove('show');
   el.crosshair.style.opacity = '0';
+
   el.endTitle.textContent = won ? 'YOU WIN!' : 'OUT OF TIME';
   el.endTitle.className = won ? 'win' : 'lose';
   el.endKicker.textContent = won ? 'THE BUCKET IS FULL' : 'THE TIDE RAN OUT';
@@ -783,14 +804,17 @@ function finishRun(won) {
   el.endTime.textContent = fmtTime(state.time);
   el.endBest.textContent = state.best;
   el.end.classList.remove('hidden');
-  if (won) audio.win(); else audio.lose();
+  if (won) audio.win();
+  else audio.lose();
   if (document.exitPointerLock && document.pointerLockElement) document.exitPointerLock();
   updateHud();
 }
 
 // ---------------------------------------------------------------------------
-// Cast / bite / reel state machine.
+// Cast, bite, reel.
 // ---------------------------------------------------------------------------
+let elapsed = 0;
+
 function pickBite() {
   const roll = Math.random();
   let key = 'common';
@@ -838,7 +862,6 @@ function landCast() {
 function beginBite() {
   state.phase = 'bite';
   state.biteTime = FISH[state.biteType].window;
-  state.bobberDip = 0;
   spawnRing(state.bobberAt, true);
   spawnSplash(state.bobberAt, 1.15);
   audio.bite();
@@ -873,17 +896,14 @@ function catchFish() {
   bang.visible = false;
   spawnSplash(state.bobberAt, 1.35);
   spawnRing(state.bobberAt);
-  audio.catch();
+  audio.caught();
   if (state.biteType === 'legendary') {
     state.goldenCaught = true;
     golden.visible = false;
     goldGlow.visible = false;
   }
   updateHud();
-  if (state.fish >= GOAL) {
-    state.winDelay = 1.15;
-    state.time = Math.max(0, state.time);
-  }
+  if (state.fish >= GOAL) state.winDelay = 1.15;
 }
 
 function escapeFish() {
@@ -895,7 +915,7 @@ function escapeFish() {
   bobber.visible = false;
   line.visible = false;
   bang.visible = false;
-  audio.escape();
+  audio.escaped();
   spawnSplash(state.bobberAt, 0.5);
   spawnRing(state.bobberAt);
   updateHud();
@@ -904,19 +924,13 @@ function escapeFish() {
 // ---------------------------------------------------------------------------
 // Input.
 // ---------------------------------------------------------------------------
-let elapsed = 0;
-
 canvas.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || state.mode !== 'play' || state.shot) return;
   audio.init();
   if (!document.pointerLockElement && canvas.requestPointerLock) canvas.requestPointerLock();
-  if (state.phase === 'idle') {
-    cast();
-  } else if (state.phase === 'bite') {
-    beginReel();
-  } else if (state.phase === 'reeling') {
-    state.holding = true;
-  }
+  if (state.phase === 'idle') cast();
+  else if (state.phase === 'bite') beginReel();
+  else if (state.phase === 'reeling') state.holding = true;
 });
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) state.holding = false;
@@ -928,9 +942,7 @@ document.addEventListener('mousemove', (e) => {
 });
 document.addEventListener('pointerlockchange', updateHud);
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'r' || e.key === 'R') {
-    if (state.mode !== 'title' && !state.shot) startRun();
-  }
+  if ((e.key === 'r' || e.key === 'R') && state.mode !== 'title' && !state.shot) startRun();
   if (e.key === 'm' || e.key === 'M') {
     state.muted = !state.muted;
     el.mute.textContent = state.muted ? 'M · SOUND OFF' : 'M · SOUND ON';
@@ -940,7 +952,7 @@ el.start.addEventListener('click', startRun);
 el.again.addEventListener('click', startRun);
 
 // ---------------------------------------------------------------------------
-// World and fish animation.
+// Animation.
 // ---------------------------------------------------------------------------
 const fishMatrix = new THREE.Matrix4();
 const fishQuat = new THREE.Quaternion();
@@ -958,19 +970,21 @@ function updateFish(dt, t) {
     if (f.z > 16) f.z = -58;
     if (f.z < -58) f.z = 16;
     const y = f.baseY + Math.sin(t * 1.3 + f.phase) * 0.18;
+
     fishQuat.setFromAxisAngle(Y_AXIS, -f.angle);
     fishScale.set(f.size, f.size * 0.86, f.size);
     fishPos.set(f.x, y, f.z);
     fishMatrix.compose(fishPos, fishQuat, fishScale);
     fishBodies.setMatrixAt(i, fishMatrix);
 
+    fishPos.set(f.x + Math.cos(f.angle) * 0.58 * f.size, y, f.z + Math.sin(f.angle) * 0.58 * f.size);
+    fishScale.set(f.size, f.size, f.size);
+    fishMatrix.compose(fishPos, fishQuat, fishScale);
+    fishEyes.setMatrixAt(i, fishMatrix);
+
     const wag = Math.sin(t * 7.5 + f.phase) * 0.55;
     fishQuat.setFromAxisAngle(Y_AXIS, -f.angle + wag);
-    fishPos.set(
-      f.x - Math.cos(f.angle) * 0.55 * f.size,
-      y,
-      f.z - Math.sin(f.angle) * 0.55 * f.size,
-    );
+    fishPos.set(f.x - Math.cos(f.angle) * 0.55 * f.size, y, f.z - Math.sin(f.angle) * 0.55 * f.size);
     fishScale.set(f.size, f.size * 0.9, f.size);
     fishMatrix.compose(fishPos, fishQuat, fishScale);
     fishTails.setMatrixAt(i, fishMatrix);
@@ -984,6 +998,7 @@ function updateFish(dt, t) {
   fishBodies.instanceMatrix.needsUpdate = true;
   fishTails.instanceMatrix.needsUpdate = true;
   fishFins.instanceMatrix.needsUpdate = true;
+  fishEyes.instanceMatrix.needsUpdate = true;
 
   if (golden.visible) {
     goldenAngle += dt * 0.32;
@@ -1015,7 +1030,7 @@ function updateWorld(dt, t) {
 
   clouds.forEach((c) => {
     c.position.x += c.userData.speed * dt;
-    if (c.position.x > 120) c.position.x = -120;
+    if (c.position.x > 125) c.position.x = -125;
   });
 
   gulls.forEach((g) => {
@@ -1071,12 +1086,9 @@ function updateLine() {
   const array = lineGeo.attributes.position.array;
   for (let i = 0; i < LINE_POINTS; i += 1) {
     const u = i / (LINE_POINTS - 1);
-    const x = lerp(tip.x, b.x, u);
-    const y = lerp(tip.y, b.y + 0.14, u) - Math.sin(u * PI) * sag;
-    const z = lerp(tip.z, b.z, u);
-    array[i * 3] = x;
-    array[i * 3 + 1] = y;
-    array[i * 3 + 2] = z;
+    array[i * 3] = lerp(tip.x, b.x, u);
+    array[i * 3 + 1] = lerp(tip.y, b.y + 0.14, u) - Math.sin(u * PI) * sag;
+    array[i * 3 + 2] = lerp(tip.z, b.z, u);
   }
   lineGeo.attributes.position.needsUpdate = true;
   lineGeo.computeBoundingSphere();
@@ -1117,7 +1129,10 @@ function updateGame(dt, t) {
       if (state.holding) {
         state.reel += dt / def.reelTime;
         state.reelTick -= dt;
-        if (state.reelTick <= 0) { audio.tick(); state.reelTick = 0.14; }
+        if (state.reelTick <= 0) {
+          audio.tick();
+          state.reelTick = 0.14;
+        }
         rod.rotation.x = rodBaseX - 0.12 + Math.sin(t * 18) * 0.03;
       } else {
         state.reel -= dt / 2.0;
@@ -1142,14 +1157,9 @@ function updateGame(dt, t) {
     }
   }
 
-  // Bobber float and bite dip.
   if (bobber.visible) {
-    if (state.phase === 'waiting') {
-      bobber.position.y = 0.08 + Math.sin(t * 2.1) * 0.045;
-    } else if (state.phase === 'bite') {
-      state.bobberDip = Math.sin(t * 26) * 0.045;
-      bobber.position.y = -0.1 + state.bobberDip;
-    }
+    if (state.phase === 'waiting') bobber.position.y = 0.08 + Math.sin(t * 2.1) * 0.045;
+    else if (state.phase === 'bite') bobber.position.y = -0.1 + Math.sin(t * 26) * 0.045;
     bobber.rotation.z = Math.sin(t * 2.6) * 0.12;
   }
   if (state.phase === 'idle') rod.rotation.x = rodBaseX;
@@ -1160,7 +1170,7 @@ function updateGame(dt, t) {
 }
 
 // ---------------------------------------------------------------------------
-// Screenshot staging.
+// Screenshot staging: ?shot=hero | play | win.
 // ---------------------------------------------------------------------------
 function stageShot(name) {
   state.shot = true;
@@ -1197,12 +1207,11 @@ function stageShot(name) {
     state.phase = 'bite';
     state.biteType = 'rare';
     state.biteName = 'Ember Grouper';
-    state.biteTime = 1.3;
+    state.biteTime = FISH.rare.window;
     state.reel = 0;
     spawnRing(state.bobberAt, true);
     spawnSplash(state.bobberAt, 1.1);
     bang.visible = true;
-    audio.bite();
   } else if (name === 'win') {
     state.fish = GOAL;
     state.time = 87;
@@ -1221,16 +1230,16 @@ function stageShot(name) {
     el.endTitle.className = 'win';
     el.endKicker.textContent = 'THE BUCKET IS FULL';
     el.endSub.textContent = 'Ten fish landed — and the golden koi is yours.';
-    el.endFish.textContent = '10 / 10';
+    el.endFish.textContent = `${GOAL} / ${GOAL}`;
     el.endTime.textContent = fmtTime(state.time);
     el.endBest.textContent = 'GOLDEN';
     el.end.classList.remove('hidden');
     el.crosshair.style.opacity = '0';
   } else {
-    // hero: low over the water, dense school and the rod out.
-    camera.position.set(0, 3.6, -0.7);
-    yaw = 0.06;
-    pitch = -0.32;
+    // hero: a high look down over the pier into a sea packed with fish.
+    camera.position.set(0, 6.6, 8.2);
+    yaw = 0.05;
+    pitch = -0.47;
     state.bobberAt.set(1.5, 0.06, -6.4);
     bobber.position.copy(state.bobberAt);
     bobber.visible = true;
@@ -1238,11 +1247,12 @@ function stageShot(name) {
     state.phase = 'waiting';
     state.biteTime = 99;
     heroSchool.forEach((f, i) => {
-      const ring = i % 6;
-      f.x = -12 + (i % 9) * 3.0 + rand(-0.8, 0.8);
-      f.z = -13 + ring * 2.3 + rand(-0.8, 0.8);
-      f.baseY = -0.85 - (i % 3) * 0.55;
-      f.size = rand(1.1, 2.0);
+      const row = Math.floor(i / 9);
+      f.x = -13 + (i % 9) * 3.1 + rand(-0.9, 0.9);
+      f.z = -6 - row * 2.4 + rand(-0.8, 0.8);
+      f.baseY = -0.7 - (i % 3) * 0.5;
+      f.size = rand(1.15, 2.05);
+      f.angle = Math.PI * 0.5 + rand(-0.5, 0.5);
     });
   }
   camera.rotation.set(pitch, yaw, 0);
@@ -1263,9 +1273,8 @@ window.addEventListener('resize', resize);
 resize();
 
 const shotName = new URLSearchParams(location.search).get('shot');
-if (shotName) {
-  stageShot(shotName);
-} else {
+if (shotName) stageShot(shotName);
+else {
   camera.rotation.set(pitch, yaw, 0);
   updateHud();
 }
